@@ -1,0 +1,204 @@
+// ===========================================
+// Denuncia Cívica - PostgreSQL Schema (Prisma)
+// ===========================================
+// Datos estructurados y relacionales.
+// Audit logs están en MongoDB (ver mongoose schemas).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// Users & Roles
+// ============================================
+
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  email       String   @unique @db.VarChar(255)
+  name        String   @db.VarChar(255)
+  avatarUrl   String?  @map("avatar_url") @db.VarChar(512)
+  provider    String   @default("google") @db.VarChar(50)
+  providerId  String   @map("provider_id") @db.VarChar(255)
+  isActive    Boolean  @default(true) @map("is_active")
+  lastLoginAt DateTime? @map("last_login_at") @db.Timestamptz()
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  userRoles           UserRole[]
+  verificationRecords VerificationRecord[]
+  grantedRoles        UserRole[]           @relation("GrantedBy")
+
+  @@unique([provider, providerId])
+  @@index([email])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(50)
+  description String?  @db.VarChar(255)
+
+  userRoles UserRole[]
+
+  @@map("roles")
+}
+
+model UserRole {
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  grantedBy String?  @map("granted_by") @db.Uuid
+  grantedAt DateTime @default(now()) @map("granted_at") @db.Timestamptz()
+
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role    Role  @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  grantor User? @relation("GrantedBy", fields: [grantedBy], references: [id])
+
+  @@id([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+// ============================================
+// Cases
+// ============================================
+
+enum CaseStatus {
+  DRAFT          @map("draft")
+  SUBMITTED      @map("submitted")
+  UNDER_REVIEW   @map("under_review")
+  VERIFIED       @map("verified")
+  REJECTED       @map("rejected")
+  INFO_REQUESTED @map("info_requested")
+
+  @@map("case_status")
+}
+
+enum CaseCategory {
+  PEACEFUL_PROTEST      @map("peaceful_protest")
+  FREEDOM_OF_EXPRESSION @map("freedom_of_expression")
+  HUMAN_RIGHTS          @map("human_rights")
+  COMMUNITY_LEADERSHIP  @map("community_leadership")
+  STUDENT_PROTEST       @map("student_protest")
+  LEGAL_DEFENSE         @map("legal_defense")
+  JOURNALISM            @map("journalism")
+  OTHER                 @map("other")
+
+  @@map("case_category")
+}
+
+model Case {
+  id             String       @id @default(uuid()) @db.Uuid
+  trackingCode   String       @unique @map("tracking_code") @db.VarChar(20)
+  detaineeName   String       @map("detainee_name") @db.VarChar(255)
+  detaineeAge    Int?         @map("detainee_age") @db.SmallInt
+  detentionDate  DateTime     @map("detention_date") @db.Date
+  location       String       @db.VarChar(255)
+  country        String       @db.Char(2)
+  category       CaseCategory
+  circumstances  String       @db.Text
+  status         CaseStatus   @default(SUBMITTED)
+  isAnonymized   Boolean      @default(false) @map("is_anonymized")
+  supportCount   Int          @default(0) @map("support_count")
+  publishedAt    DateTime?    @map("published_at") @db.Timestamptz()
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz()
+
+  reporterProfile     ReporterProfile?
+  evidence            CaseEvidence[]
+  verificationRecords VerificationRecord[]
+  supportActions      SupportAction[]
+
+  @@index([status])
+  @@index([country])
+  @@index([category])
+  @@index([createdAt(sort: Desc)])
+  @@map("cases")
+}
+
+// ============================================
+// Reporter Profile (ENCRYPTED DATA)
+// ============================================
+
+model ReporterProfile {
+  id              String   @id @default(uuid()) @db.Uuid
+  caseId          String   @unique @map("case_id") @db.Uuid
+  encryptedName   Bytes?   @map("encrypted_name")
+  encryptedEmail  Bytes    @map("encrypted_email")
+  encryptedPhone  Bytes?   @map("encrypted_phone")
+  relationship    String?  @db.VarChar(100)
+  isAnonymous     Boolean  @default(false) @map("is_anonymous")
+  encryptionKeyId String   @map("encryption_key_id") @db.VarChar(100)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("reporter_profiles")
+}
+
+// ============================================
+// Case Evidence
+// ============================================
+
+model CaseEvidence {
+  id         String   @id @default(uuid()) @db.Uuid
+  caseId     String   @map("case_id") @db.Uuid
+  fileKey    String   @map("file_key") @db.VarChar(512)
+  fileName   String   @map("file_name") @db.VarChar(255)
+  fileType   String   @map("file_type") @db.VarChar(100)
+  fileSize   Int      @map("file_size")
+  isVerified Boolean  @default(false) @map("is_verified")
+  uploadedAt DateTime @default(now()) @map("uploaded_at") @db.Timestamptz()
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("case_evidence")
+}
+
+// ============================================
+// Verification Records
+// ============================================
+
+model VerificationRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  caseId         String   @map("case_id") @db.Uuid
+  moderatorId    String   @map("moderator_id") @db.Uuid
+  action         String   @db.VarChar(20)
+  previousStatus String   @map("previous_status") @db.VarChar(20)
+  newStatus      String   @map("new_status") @db.VarChar(20)
+  reason         String?  @db.Text
+  notes          String?  @db.Text
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  case      Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  moderator User @relation(fields: [moderatorId], references: [id])
+
+  @@index([caseId])
+  @@index([moderatorId])
+  @@index([createdAt(sort: Desc)])
+  @@map("verification_records")
+}
+
+// ============================================
+// Support Actions
+// ============================================
+
+model SupportAction {
+  id          String   @id @default(uuid()) @db.Uuid
+  caseId      String   @map("case_id") @db.Uuid
+  fingerprint String   @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@unique([caseId, fingerprint])
+  @@index([caseId])
+  @@map("support_actions")
+}
